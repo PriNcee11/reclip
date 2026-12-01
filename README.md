@@ -64,6 +64,10 @@ Imagen: `ghcr.io/princee11/reclip:latest` (amd64, la publica CI en cada push a `
     navegador guarda el fichero al terminar. Cada candidato tiene además su botón.
     Si la página o el vídeo ya están en el historial (o bajándose), el aviso sale
     nada más abrirlo y el botón pasa a «Descargar otra vez».
+  - **Enlace copiado** (desde 2026-12-01): al abrir el popup lee el portapapeles; si
+    hay un enlace `http(s)` (solo o dentro de un texto) que no es la página de la
+    pestaña, sale arriba con su vista previa, el aviso de «ya descargado» y su propio
+    botón «Descargar». Se baja como enlace suelto, sin ligarlo a la página abierta.
   - Debajo, la misma lista de descargas que la web (`GET /api/jobs`), con barra y
     «45% · 3.2 MB/s · 2:10» mientras baja y «Guardar» al terminar
     y un enlace a ReClip para el historial completo.
@@ -72,7 +76,7 @@ Imagen: `ghcr.io/princee11/reclip:latest` (amd64, la publica CI en cada push a `
     usa si el principal no responde (por defecto el i7 por Tailscale).
   - Permisos: acceso a todos los sitios (para ver las peticiones de vídeo),
     `webRequest`, `downloads`, `notifications`, `contextMenus`, `scripting`,
-    `storage`, `alarms` y `tabs`. Solo habla con el servidor de ReClip configurado.
+    `storage`, `alarms`, `tabs` y `clipboardRead` (solo al abrir el popup). Solo habla con el servidor de ReClip configurado.
   - Instalar: `chrome://extensions` → «Modo de desarrollador» → «Cargar
     descomprimida» → la carpeta `extension/` de este repo. Actualizar: `git pull`
     y el botón de recargar de la extensión.

@@ -102,3 +102,13 @@ test('download title: yt-dlp first, then the clicked element, then the page', ()
   assert.equal(S.pickTitle({ title: 'Bueno pero stream', url: 'https://cdn/x.m3u8', kind: 'stream', pageTitle: 'Inicio / X' }), 'Bueno pero stream');
   assert.equal(S.pickTitle({ title: 'abc123456', url: cdn, kind: 'player', clicked: 'Play', pageTitle: '' }), 'abc123456');
 });
+
+test('clipboard: the copied link, alone or inside some text', () => {
+  assert.equal(S.clipboardUrl('  https://youtu.be/abc?t=3 \n'), 'https://youtu.be/abc?t=3');
+  assert.equal(S.clipboardUrl('Mira esto: https://x.com/a/status/1. ¡Qué bueno!'), 'https://x.com/a/status/1');
+  assert.equal(S.clipboardUrl('(https://example.com/v/1)'), 'https://example.com/v/1');
+  assert.equal(S.clipboardUrl('solo texto'), '');
+  assert.equal(S.clipboardUrl('ftp://example.com/a.mp4'), '');
+  assert.equal(S.clipboardUrl(''), '');
+  assert.equal(S.clipboardUrl(undefined), '');
+});

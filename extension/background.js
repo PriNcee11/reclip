@@ -220,6 +220,24 @@ async function previewTab(tabId, candidates) {
   return info;
 }
 
+/**
+ * The copied link: its title, thumbnail and length (cached, yt-dlp is slow) and whether
+ * it is already downloaded or downloading (asked every time, it is cheap).
+ */
+async function clipInfo(url) {
+  const old = (await chrome.storage.session.get('clip')).clip;
+  let info = old && old.url === url ? old.info : undefined;
+  if (info === undefined) {
+    const { data } = await api('/api/info', { url });
+    info = data.error ? { error: data.error }
+      : { title: S.pickTitle({ title: data.title, url, kind: 'page' }), thumbnail: data.thumbnail || '', duration: data.duration || null, uploader: data.uploader || '' };
+    await chrome.storage.session.set({ clip: { url, info } });
+  }
+  let seen = null;
+  try { seen = await lookup([url]); } catch {}
+  return { info, seen };
+}
+
 // Jobs this extension started and still has to save: { jobId: true }
 async function pending() {
   return (await chrome.storage.local.get({ pending: {} })).pending;
@@ -354,6 +372,10 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   }
   if (msg.type === 'preview') {
     previewTab(msg.tabId, msg.candidates).then(reply, () => reply(null));
+    return true;
+  }
+  if (msg.type === 'clip') {
+    clipInfo(msg.url).then(reply, e => reply({ info: { error: `No se puede hablar con ReClip (${e.message})` }, seen: null }));
     return true;
   }
   if (msg.type === 'send') {

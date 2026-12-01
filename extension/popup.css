@@ -141,3 +141,4 @@ ul { list-style: none; margin: 0; padding: 0; }
 .jobs .bar { display: block; height: 3px; margin-top: 4px; border-radius: 2px; background: var(--card-border); overflow: hidden; }
 .jobs .bar i { display: block; height: 100%; background: var(--accent); transition: width 0.5s; }
 .state.downloading { color: var(--accent); }
+.clip-url { margin-bottom: 6px; color: var(--muted); font-size: 11px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

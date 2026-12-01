@@ -10,8 +10,8 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const short = u => { try { const x = new URL(u); return x.hostname + x.pathname; } catch { return u; } };
 const send = msg => chrome.runtime.sendMessage(msg);
 
-function showMsg(kind, html) {
-  const box = $('msg');
+function showMsg(kind, html, id = 'msg') {
+  const box = $(id);
   box.className = `msg ${kind}`;
   box.innerHTML = html;
   box.hidden = false;
@@ -27,10 +27,12 @@ function alreadyHtml(m) {
 }
 
 const GO_LABELS = { idle: 'Descargar', again: 'Descargar otra vez' };
-let watching = null; // id of the job the button is following
+// Each download button and the job it is following: { go: jobId, clipGo: jobId }
+const watching = {};
+const MSG_OF = { go: 'msg', clipGo: 'clipMsg' };
 
-function setGo(mode, text) {
-  const go = $('go');
+function setGo(mode, text, id = 'go') {
+  const go = $(id);
   go.className = `primary ${mode}`;
   go.disabled = mode === 'loading' || mode === 'done' || mode === 'none';
   go.innerHTML = mode === 'loading' ? `<span class="spin"></span>${esc(text || 'Descargando…')}`
@@ -44,8 +46,8 @@ const fmtDuration = s => {
   return h ? `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}` : `${m}:${String(sec).padStart(2, '0')}`;
 };
 
-function renderPreview(info) {
-  const box = $('preview');
+function renderPreview(info, id = 'preview') {
+  const box = $(id);
   if (!info || !info.title) { box.hidden = true; return; }
   const meta = [info.uploader, fmtDuration(info.duration)].filter(Boolean).map(esc).join(' · ');
   box.hidden = false;
@@ -57,7 +59,7 @@ function renderPreview(info) {
 
 function renderCandidates() {
   const list = state.candidates;
-  if (watching) return;
+  if (watching.go) return;
   if (!list.length) { setGo('none', 'Nada que descargar aquí'); return; }
   if (state.seen) {
     setGo('again', GO_LABELS.again);
@@ -72,50 +74,108 @@ async function loadPreview() {
   renderPreview(await send({ type: 'preview', tabId: tab.id, candidates: state.candidates }));
 }
 
-async function download(candidates, force) {
-  setGo('loading', 'Preguntando…');
-  $('msg').hidden = true;
-  const result = await send({
-    type: 'send',
-    candidates,
-    options: {
-      format, force,
-      pageTitle: (state.scan && (state.scan.ogTitle || state.scan.title)) || (tab && tab.title) || '',
-      pageUrl: (tab && tab.url) || '',
-    },
-  });
+/** Send to ReClip from one of the buttons (`go`: this page, `clipGo`: the copied link). */
+async function download(btn, candidates, force, options) {
+  const msg = MSG_OF[btn];
+  setGo('loading', 'Preguntando…', btn);
+  $(msg).hidden = true;
+  const result = await send({ type: 'send', candidates, options: { format, force, ...options } });
   if (result.ok) {
-    watching = result.jobId;
-    setGo('loading', 'Descargando…');
+    watching[btn] = result.jobId;
+    setGo('loading', 'Descargando…', btn);
   } else if (result.already) {
-    state.seen = result.already;
-    renderCandidates();
+    if (btn === 'clipGo') { clip.seen = result.already; renderClip(); }
+    else { state.seen = result.already; renderCandidates(); }
   } else {
-    setGo('again', 'Reintentar');
-    showMsg('error', esc(result.error || 'No se pudo'));
+    setGo('again', 'Reintentar', btn);
+    showMsg('error', esc(result.error || 'No se pudo'), msg);
   }
   refreshJobs();
 }
 
-// Follow the job the button started: spinner while it runs, green tick when it is done
+// Follow the jobs the buttons started: spinner while they run, green tick when they are done
 function followWatched(jobs) {
-  if (!watching) return;
-  const job = jobs.find(j => j.id === watching);
-  if (!job || job.status === 'error') {
-    const err = job && job.error;
-    watching = null;
-    setGo('again', 'Reintentar');
-    showMsg('error', esc(err || 'La descarga ha fallado'));
-  } else if (job.status === 'done') {
-    watching = null;
-    setGo('done');
-    $('msg').hidden = true;
-  } else {
-    setGo('loading', S.progressText(job.progress) || 'Descargando…');
+  for (const [btn, id] of Object.entries(watching)) {
+    const msg = MSG_OF[btn];
+    const job = jobs.find(j => j.id === id);
+    if (!job || job.status === 'error') {
+      delete watching[btn];
+      setGo('again', 'Reintentar', btn);
+      showMsg('error', esc((job && job.error) || 'La descarga ha fallado'), msg);
+    } else if (job.status === 'done') {
+      delete watching[btn];
+      setGo('done', '', btn);
+      $(msg).hidden = true;
+    } else {
+      setGo('loading', S.progressText(job.progress) || 'Descargando…', btn);
+    }
   }
 }
 
-$('go').onclick = () => download(state.candidates, Boolean(state.seen));
+$('go').onclick = () => download('go', state.candidates, Boolean(state.seen), {
+  pageTitle: (state.scan && (state.scan.ogTitle || state.scan.title)) || (tab && tab.title) || '',
+  pageUrl: (tab && tab.url) || '',
+});
+
+// --- the link in the clipboard -----------------------------------------------
+
+let clip = null; // { url, seen }
+
+function renderClip() {
+  if (watching.clipGo) return;
+  if (clip.seen) {
+    setGo('again', GO_LABELS.again, 'clipGo');
+    showMsg('seen', alreadyHtml(clip.seen), 'clipMsg');
+  } else {
+    setGo('idle', GO_LABELS.idle, 'clipGo');
+  }
+}
+
+/** What was copied: the Clipboard API, else a paste into a hidden box (both need `clipboardRead`). */
+async function readClipboard() {
+  try {
+    const text = await navigator.clipboard.readText();
+    if (text) return text;
+  } catch (e) {
+    console.warn('ReClip: navigator.clipboard.readText', e);
+  }
+  const box = document.createElement('textarea');
+  box.style.cssText = 'position:fixed;opacity:0';
+  document.body.append(box);
+  box.focus();
+  try {
+    document.execCommand('paste');
+    return box.value;
+  } catch (e) {
+    console.warn('ReClip: execCommand paste', e);
+    return '';
+  } finally {
+    box.remove();
+  }
+}
+
+/** A link was copied (and it is not this page's): offer it with its own button. */
+async function loadClip() {
+  const url = S.clipboardUrl(await readClipboard());
+  if (!url || url === (tab && tab.url) || state.candidates.some(c => c.url === url)) return;
+  clip = { url, seen: null };
+  $('clipUrl').textContent = url.replace(/^https?:\/\/(www\.)?/i, '');
+  $('clipUrl').title = url;
+  $('clip').hidden = $('pageHead').hidden = false;
+  setGo('loading', 'Mirando el enlace…', 'clipGo');
+  const { info, seen } = (await send({ type: 'clip', url })) || { info: { error: 'La extensión no ha respondido' } };
+  if (info.error) {
+    setGo('none', 'ReClip no sabe leer este enlace', 'clipGo');
+    showMsg('error', esc(info.error), 'clipMsg');
+    return;
+  }
+  clip.seen = seen;
+  renderPreview(info, 'clipPreview');
+  renderClip();
+}
+
+// A specific link is its own video: the page this tab shows says nothing about it
+$('clipGo').onclick = () => download('clipGo', [{ kind: 'page', url: clip.url }], Boolean(clip.seen), { pageTitle: '', pageUrl: '' });
 
 for (const pill of document.querySelectorAll('.pill')) {
   pill.onclick = () => {
@@ -187,5 +247,6 @@ $('settings').onclick = e => { e.preventDefault(); chrome.runtime.openOptionsPag
     state = await send({ type: 'state', tabId: tab.id });
   }
   renderCandidates();
+  loadClip();
   loadPreview();
 })();

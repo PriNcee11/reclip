@@ -143,9 +143,17 @@
     return own;
   }
 
+  /** The link in what was copied: the text itself or the first http(s) URL in it ('' if none). */
+  function clipboardUrl(text) {
+    const m = String(text || '').trim().match(/https?:\/\/[^\s<>"']+/i);
+    if (!m) return '';
+    const url = m[0].replace(/[),.;!?\]]+$/, '');
+    try { return new URL(url) && url; } catch { return ''; }
+  }
+
   globalThis.ReclipShared = {
     DEFAULT_SERVER, DEFAULT_ALT_SERVER, KIND_LABELS,
     isHttp, isPlayerFrame, classifyRequest, pickHeaders, rankStreams, buildCandidates, videoCount, safeFilename,
-    progressText, isWeakTitle, cleanPageTitle, pickTitle,
+    progressText, isWeakTitle, cleanPageTitle, pickTitle, clipboardUrl,
   };
 })();
