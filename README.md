@@ -2,7 +2,7 @@
 
 A self-hosted, open-source video and audio downloader with a clean web UI. Paste links from YouTube, TikTok, Instagram, Twitter/X, and 1000+ other sites — download as MP4 or MP3.
 
-![Python](https://img.shields.io/badge/python-3.8+-blue)
+![Python](https://img.shields.io/badge/python-3.12+-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 https://github.com/user-attachments/assets/419d3e50-c933-444b-8cab-a9724986ba05
@@ -13,6 +13,11 @@ https://github.com/user-attachments/assets/419d3e50-c933-444b-8cab-a9724986ba05
 
 Fork de [averygan/reclip](https://github.com/averygan/reclip) para el homelab.
 Imagen: `ghcr.io/princee11/reclip:latest` (amd64, la publica CI en cada push a `main`).
+
+**Fork independiente desde diciembre de 2026:** el backend pasó de Flask a FastAPI y
+la página a Astro + Vue (ver [Stack](#stack)), así que ya no se pueden traer cambios
+del original con un merge. El original no tiene commits desde el 2026-07-10; si
+vuelve a moverse, sus ideas se portan a mano.
 
 - **Plan B para X/Twitter vía [fxtwitter](https://github.com/FixTweet/FxTwitter).**
   X oculta a los visitantes sin sesión los posts marcados como sensibles y yt-dlp
@@ -129,19 +134,20 @@ Imagen: `ghcr.io/princee11/reclip:latest` (amd64, la publica CI en cada push a `
 - Quality/resolution picker
 - Bulk downloads — paste multiple URLs at once
 - Automatic URL deduplication
-- Clean, responsive UI — no frameworks, no build step
-- Single Python file backend (~150 lines)
+- Clean, responsive UI, with live download progress
+- API documented at `/docs` (OpenAPI)
 
 ## Quick Start
 
+Needs [uv](https://docs.astral.sh/uv/), Node 24 (npm) and ffmpeg.
+
 ```bash
-brew install yt-dlp ffmpeg    # or apt install ffmpeg && pip install yt-dlp
-git clone https://github.com/averygan/reclip.git
+git clone https://github.com/PriNcee11/reclip.git
 cd reclip
 ./reclip.sh
 ```
 
-Open **http://localhost:8899**.
+Open **http://localhost:8899** (API docs at **/docs**).
 
 Or with Docker:
 
@@ -165,10 +171,30 @@ YouTube, TikTok, Instagram, Twitter/X, Reddit, Facebook, Vimeo, Twitch, Dailymot
 
 ## Stack
 
-- **Backend:** Python + Flask (~150 lines)
-- **Frontend:** Vanilla HTML/CSS/JS (single file, no build step)
+- **Backend:** Python 3.12 + [FastAPI](https://fastapi.tiangolo.com/) (`app.py`), served by
+  uvicorn with **one** worker (the job list lives in memory). Pydantic models for
+  requests and responses; errors keep the `{"error": "..."}` shape the extension reads.
+- **Live progress:** Server-Sent Events at `/api/jobs/events` (FastAPI's own SSE);
+  `/api/status` and `/api/jobs` stay for the browser extension.
+- **Frontend:** [Astro](https://astro.build/) (static page) with the app as a Vue 3 +
+  TypeScript island (`frontend/src/components/ReClip.vue`). API types are generated
+  from the OpenAPI schema: after changing a model, regenerate them (CI checks it):
+
+  ```bash
+  uv run python -c "import json, app; print(json.dumps(app.app.openapi(), indent=1))" > frontend/openapi.json
+  cd frontend && npm run api-types
+  ```
 - **Download engine:** [yt-dlp](https://github.com/yt-dlp/yt-dlp) + [ffmpeg](https://ffmpeg.org/)
-- **Dependencies:** 2 (Flask, yt-dlp)
+- **Tooling:** uv (`pyproject.toml` + `uv.lock`), ruff, pytest; `npm run check` (astro check + vue-tsc).
+
+### Develop
+
+```bash
+uv sync                                   # .venv with the dev tools
+uv run pytest && uv run ruff check .
+uv run uvicorn app:app --reload           # API on :8000
+cd frontend && npm ci && RECLIP_API=http://127.0.0.1:8000 npm run dev   # page with hot reload, /api proxied
+```
 
 ## Disclaimer
 

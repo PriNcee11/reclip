@@ -19,3 +19,9 @@ tests
 pytest.ini
 ruff.toml
 requirements-dev.txt
+.venv
+frontend/node_modules
+frontend/dist
+frontend/.astro
+extension
+assets

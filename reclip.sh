@@ -5,12 +5,12 @@ cd "$(dirname "$0")"
 # Check prerequisites
 missing=""
 
-if ! command -v python3 &> /dev/null; then
-    missing="$missing python3"
+if ! command -v uv &> /dev/null; then
+    missing="$missing uv"
 fi
 
-if ! command -v yt-dlp &> /dev/null; then
-    missing="$missing yt-dlp"
+if ! command -v npm &> /dev/null; then
+    missing="$missing npm"
 fi
 
 if ! command -v ffmpeg &> /dev/null; then
@@ -30,21 +30,18 @@ if [ -n "$missing" ]; then
     exit 1
 fi
 
-# Set up venv and install Python deps
-if [ ! -d "venv" ]; then
-    echo "Setting up virtual environment..."
-    python3 -m venv venv
-    source venv/bin/activate
-    pip install -q -r requirements.txt
-else
-    source venv/bin/activate
+# Python deps (uv creates .venv from uv.lock) and the page (Astro build)
+uv sync --frozen --no-dev -q
+if [ ! -d "frontend/dist" ]; then
+    echo "Building the page..."
+    (cd frontend && npm ci --silent && npm run build --silent)
 fi
 
 # Keep yt-dlp fresh — sites (Instagram, Facebook, etc.) break its extractors
 # frequently, and the usual fix is simply updating yt-dlp. Skip with RECLIP_NO_UPDATE=1.
 if [ -z "$RECLIP_NO_UPDATE" ]; then
     echo "Updating yt-dlp..."
-    pip install -q -U "yt-dlp[default,curl-cffi,deno]" || echo "  (couldn't update yt-dlp — continuing with the installed version)"
+    uv pip install -q -U "yt-dlp[default,curl-cffi,deno]" || echo "  (couldn't update yt-dlp — continuing with the installed version)"
 fi
 
 PORT="${PORT:-8899}"
@@ -53,4 +50,4 @@ export PORT
 echo ""
 echo "  ReClip is running at http://localhost:$PORT"
 echo ""
-python3 app.py
+uv run --no-sync python app.py

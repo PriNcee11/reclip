@@ -2,7 +2,9 @@ name: Build & Push image
 
 on:
   push:
-    branches: [main]
+    # main publishes :latest; the fastapi branch (migration, side by side on the
+    # i7 until it replaces main) publishes :fastapi. Never :latest from a branch.
+    branches: [main, fastapi]
   pull_request:
 
 env:
@@ -14,20 +16,45 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: astral-sh/setup-uv@v10
         with:
-          python-version: '3.12'
+          version: '0.13.12'
       - name: Install deps
-        run: pip install -r requirements-dev.txt
+        run: uv sync --locked
       - name: Lint (ruff)
-        run: ruff check .
+        run: uv run ruff check .
       - name: Run tests
-        run: python -m pytest
+        run: uv run pytest
       - name: Extension tests
         run: node --test extension/tests/*.test.mjs
+      # The page's TypeScript types come from the API's OpenAPI schema: fail if
+      # the Python models changed and `npm run api-types` was not run.
+      - name: API types up to date
+        run: |
+          uv run python -c "import json, app; print(json.dumps(app.app.openapi(), indent=1))" > frontend/openapi.json
+          git diff --exit-code frontend/openapi.json
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      ASTRO_TELEMETRY_DISABLED: 1
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - name: Type check (astro check + vue-tsc)
+        run: npm run check
+      - run: npm run build
 
   build:
-    needs: test
+    needs: [test, frontend]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
@@ -58,7 +85,7 @@ jobs:
           sbom: false
           push: true
           tags: |
-            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:${{ github.ref_name == 'main' && 'latest' || github.ref_name }}
             ${{ env.IMAGE }}:${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
