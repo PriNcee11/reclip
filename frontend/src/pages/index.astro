@@ -1,0 +1,59 @@
+---
+// Static parts (title, supported sites) are plain HTML from the build.
+// <ReClip client:load /> is the Vue island: the only part that ships JavaScript.
+import Base from '../layouts/Base.astro';
+import ReClip from '../components/ReClip.vue';
+
+const sites = [
+  ['YouTube', 'TikTok', 'Instagram', 'Twitter/X', 'Reddit', 'Facebook'],
+  ['Vimeo', 'Twitch', 'Dailymotion', 'SoundCloud', 'Loom', 'Streamable'],
+  ['Pinterest', 'Tumblr', 'Threads', 'LinkedIn', '1000+ more'],
+];
+---
+
+<Base title="ReClip — Free Media Downloader">
+  <header class="brand">
+    <h1>Re<em>Clip</em></h1>
+    <p>Free media downloader</p>
+  </header>
+
+  <ReClip client:load />
+
+  <footer class="footer">
+    {sites.map(row => <div>{row.join(' · ')}</div>)}
+  </footer>
+</Base>
+
+<style>
+  .brand { margin-bottom: 48px; }
+  .brand h1 {
+    font-family: 'Instrument Serif', serif;
+    font-size: 4.2rem;
+    font-weight: 400;
+    letter-spacing: -0.03em;
+    line-height: 1;
+    color: var(--fg);
+  }
+  .brand h1 em { font-style: italic; color: var(--accent); }
+  .brand p {
+    margin-top: 10px;
+    font-size: 0.78rem;
+    color: var(--muted);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .footer {
+    margin-top: 48px;
+    text-align: center;
+    font-size: 0.68rem;
+    color: var(--muted);
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    line-height: 1.8;
+  }
+
+  @media (max-width: 500px) {
+    .brand h1 { font-size: 3rem; }
+  }
+</style>

@@ -8,4 +8,7 @@ assets/*.mov
 .env
 .env.local
 .env.production
-.env.development
+.env.development.venv/
+frontend/node_modules/
+frontend/dist/
+frontend/.astro/

@@ -1,0 +1,24 @@
+{
+  "name": "reclip-frontend",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "check": "astro check && vue-tsc --noEmit",
+    "api-types": "openapi-typescript openapi.json -o src/lib/api-schema.d.ts"
+  },
+  "dependencies": {
+    "@astrojs/vue": "^7.1.6",
+    "astro": "^7.4.14",
+    "vue": "^3.5.46"
+  },
+  "devDependencies": {
+    "@astrojs/check": "^0.9.12",
+    "@types/node": "^24.19.4",
+    "openapi-typescript": "^7.13.0",
+    "typescript": "~5.9.3",
+    "vue-tsc": "^3.3.14"
+  }
+}
