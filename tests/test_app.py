@@ -6,6 +6,7 @@ import time
 import types
 
 import pytest
+from fastapi.testclient import TestClient
 
 import app as reclip
 
@@ -41,7 +42,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(reclip, "DATA_DIR", str(tmp_path / "data"))
     os.makedirs(reclip.DOWNLOAD_DIR)
     reclip.jobs.clear()
-    return reclip.app.test_client()
+    return TestClient(reclip.app)
 
 
 @pytest.fixture
@@ -130,7 +131,7 @@ def test_info_uses_ytdlp_when_it_works(client, monkeypatch, fx):
     fake_ytdlp(monkeypatch, lambda cmd: Proc(0, stdout=json.dumps(data) + "\n"))
     res = client.post("/api/info", json={"url": TWEET_URL})
     assert res.status_code == 200
-    assert res.json["formats"] == [{"id": "a", "label": "720p", "height": 720}]
+    assert res.json()["formats"] == [{"id": "a", "label": "720p", "height": 720}]
     assert fx.calls == []
 
 
@@ -139,7 +140,7 @@ def test_info_falls_back_to_fxtwitter_for_hidden_tweets(client, monkeypatch, fx)
     fx.tweet = tweet(video())
     res = client.post("/api/info", json={"url": TWEET_URL})
     assert res.status_code == 200
-    body = res.json
+    body = res.json()
     assert body["source"] == "fxtwitter"
     assert body["title"] == "hello" and body["uploader"] == "Pixy" and body["duration"] == 10.5
     assert [f["id"] for f in body["formats"]] == ["fx-1280", "fx-568"]
@@ -149,10 +150,10 @@ def test_info_fx_index_counts_photos_like_ytdlp(client, monkeypatch, fx):
     fake_ytdlp(monkeypatch, lambda cmd: Proc(1, stderr="ERROR: nope"))
     fx.tweet = tweet(PHOTO, video(2))
     res = client.post("/api/info", json={"url": "https://x.com/pixy/status/123/video/2"})
-    assert res.json["thumbnail"].endswith("thumb2.jpg")
+    assert res.json()["thumbnail"].endswith("thumb2.jpg")
 
     res = client.post("/api/info", json={"url": "https://x.com/pixy/status/123/photo/1"})
-    assert res.status_code == 400 and res.json["error"] == "Media #1 is not a video"
+    assert res.status_code == 400 and res.json()["error"] == "Media #1 is not a video"
 
 
 def test_info_photo_only_tweet_says_so(client, monkeypatch, fx):
@@ -160,13 +161,13 @@ def test_info_photo_only_tweet_says_so(client, monkeypatch, fx):
     fx.tweet = tweet(PHOTO)
     res = client.post("/api/info", json={"url": "https://x.com/pixy/status/123"})
     assert res.status_code == 400
-    assert res.json["error"] == "This post has no video (only images or text)"
+    assert res.json()["error"] == "This post has no video (only images or text)"
 
 
 def test_info_keeps_ytdlp_error_when_fxtwitter_is_down(client, monkeypatch, fx):
     fake_ytdlp(monkeypatch, lambda cmd: Proc(1, stderr="ERROR: Video #1 is unavailable"))
     res = client.post("/api/info", json={"url": TWEET_URL})
-    assert res.status_code == 400 and res.json["error"] == "ERROR: Video #1 is unavailable"
+    assert res.status_code == 400 and res.json()["error"] == "ERROR: Video #1 is unavailable"
 
 
 def test_info_no_fallback_for_other_sites(client, monkeypatch, fx):
@@ -188,22 +189,22 @@ def test_info_fallback_can_be_disabled(client, monkeypatch, fx):
 def test_expand_splits_multi_video_posts(client, fx):
     fx.tweet = tweet(video(1), PHOTO, video(3))
     res = client.post("/api/expand", json={"url": "https://twitter.com/whoever/status/123?s=20"})
-    assert res.json["urls"] == ["https://x.com/pixy/status/123/video/1", "https://x.com/pixy/status/123/video/3"]
+    assert res.json()["urls"] == ["https://x.com/pixy/status/123/video/1", "https://x.com/pixy/status/123/video/3"]
 
 
 @pytest.mark.parametrize("url", ["https://x.com/pixy/status/123/video/1", "https://youtube.com/watch?v=1"])
 def test_expand_leaves_other_urls_alone(client, fx, url):
     fx.tweet = tweet(video(), video())
-    assert client.post("/api/expand", json={"url": url}).json["urls"] == [url]
+    assert client.post("/api/expand", json={"url": url}).json()["urls"] == [url]
     assert fx.calls == []
 
 
 def test_expand_single_video_or_failure_unchanged(client, fx):
     url = "https://x.com/pixy/status/123"
     fx.tweet = tweet(video())
-    assert client.post("/api/expand", json={"url": url}).json["urls"] == [url]
+    assert client.post("/api/expand", json={"url": url}).json()["urls"] == [url]
     fx.tweet = None
-    assert client.post("/api/expand", json={"url": url}).json["urls"] == [url]
+    assert client.post("/api/expand", json={"url": url}).json()["urls"] == [url]
 
 
 # --- downloads -------------------------------------------------------------
@@ -296,9 +297,9 @@ def test_finished_download_is_remembered_and_reported_by_info(client, monkeypatc
 
     data = {"title": "Song", "formats": []}
     fake_ytdlp(monkeypatch, lambda cmd: Proc(0, stdout=json.dumps(data)))
-    seen = client.post("/api/info", json={"url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"}).json["downloaded"]
+    seen = client.post("/api/info", json={"url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"}).json()["downloaded"]
     assert seen["title"] == "Song" and seen["format"] == "audio" and seen["at"]
-    assert client.post("/api/info", json={"url": "https://youtu.be/other123456"}).json["downloaded"] is None
+    assert client.post("/api/info", json={"url": "https://youtu.be/other123456"}).json()["downloaded"] is None
 
 
 def test_failed_download_is_not_remembered(client, monkeypatch, fx):
@@ -311,7 +312,7 @@ def test_info_via_fxtwitter_reports_history(client, monkeypatch, fx):
     reclip.history_record(TWEET_URL, "t", "video")
     fake_ytdlp(monkeypatch, lambda cmd: Proc(1, stderr="ERROR: [twitter] 123: Video #1 is unavailable"))
     fx.tweet = tweet(video())
-    assert client.post("/api/info", json={"url": TWEET_URL}).json["downloaded"]["format"] == "video"
+    assert client.post("/api/info", json={"url": TWEET_URL}).json()["downloaded"]["format"] == "video"
 
 
 def test_history_survives_bad_file_and_is_capped(client, monkeypatch):
@@ -338,15 +339,15 @@ def test_history_endpoint_newest_first_paged(client):
     for n in (1, 2, 3):
         reclip.history_record(f"https://example.com/{n}", str(n), "video")
     reclip.history_record("https://example.com/1", "1", "audio")  # downloaded again: now the newest
-    body = client.get("/api/history?limit=2").json
+    body = client.get("/api/history?limit=2").json()
     assert body["total"] == 3
     assert [e["title"] for e in body["entries"]] == ["1", "3"]
-    assert [e["title"] for e in client.get("/api/history?limit=2&offset=2").json["entries"]] == ["2"]
+    assert [e["title"] for e in client.get("/api/history?limit=2&offset=2").json()["entries"]] == ["2"]
     assert client.get("/api/history?limit=x").status_code == 400
 
 
 def test_history_empty(client):
-    assert client.get("/api/history").json == {"entries": [], "total": 0}
+    assert client.get("/api/history").json() == {"entries": [], "total": 0}
 
 
 def test_download_keeps_card_details_in_history(client, monkeypatch, fx):
@@ -355,12 +356,12 @@ def test_download_keeps_card_details_in_history(client, monkeypatch, fx):
         "url": "https://example.com/v", "title": "T", "uploader": " Someone ", "duration": 61,
         "thumbnail": "https://img.example/t.jpg",
     })
-    job_id = res.json["job_id"]
+    job_id = res.json()["job_id"]
     for _ in range(100):
         if reclip.jobs[job_id]["status"] != "downloading":
             break
         time.sleep(0.02)
-    entry = client.get("/api/history").json["entries"][0]
+    entry = client.get("/api/history").json()["entries"][0]
     assert entry == {**entry, "title": "T", "uploader": "Someone", "duration": 61,
                      "thumbnail": "https://img.example/t.jpg"}
 
@@ -425,14 +426,14 @@ def test_jobs_list_newest_first_with_details(client, monkeypatch):
             "thumbnail": "https://img.example/t.jpg", "duration": 12, "source": "extension",
             "headers": {"Referer": "https://p.example/", "Cookie": "no"}})
         assert res.status_code == 200
-    jobs = client.get("/api/jobs").get_json()["jobs"]
+    jobs = client.get("/api/jobs").json()["jobs"]
     assert [j["title"] for j in jobs] == ["v2", "v1"]
     first = jobs[0]
     assert first["status"] == "downloading" and first["format"] == "audio"
     assert first["source"] == "extension" and first["headers"] == {"Referer": "https://p.example/"}
     assert first["thumbnail"] == "https://img.example/t.jpg" and first["duration"] == 12
     assert first["created"] and first["id"]
-    assert client.get("/api/jobs?limit=1").get_json()["jobs"][0]["title"] == "v2"
+    assert client.get("/api/jobs?limit=1").json()["jobs"][0]["title"] == "v2"
     assert client.get("/api/jobs?limit=x").status_code == 400
 
 
@@ -462,17 +463,17 @@ def test_lookup_finds_video_and_its_page(client, monkeypatch, fx):
     res = client.post("/api/download", json={
         "url": "https://player.example/e/abc", "title": "T", "page": "https://site.example/post/1",
     })
-    wait_job(res.json["job_id"])
+    wait_job(res.json()["job_id"])
     for urls in (["https://player.example/e/abc"], ["https://www.site.example/post/1/?utm_source=x"]):
-        match = client.post("/api/lookup", json={"urls": urls}).json["match"]
+        match = client.post("/api/lookup", json={"urls": urls}).json()["match"]
         assert match["status"] == "done" and match["title"] == "T"
-    assert client.post("/api/lookup", json={"urls": ["https://site.example/post/2"]}).json["match"] is None
+    assert client.post("/api/lookup", json={"urls": ["https://site.example/post/2"]}).json()["match"] is None
 
 
 def test_lookup_reports_downloads_in_progress(client):
     reclip.jobs["j1"] = {"status": "downloading", "url": "https://v.example/1", "title": "Running",
                          "meta": {"page": "https://site.example/p"}}
-    match = client.post("/api/lookup", json={"urls": ["https://site.example/p"]}).json["match"]
+    match = client.post("/api/lookup", json={"urls": ["https://site.example/p"]}).json()["match"]
     assert match["status"] == "downloading" and match["id"] == "j1"
 
 
@@ -483,7 +484,7 @@ def test_lookup_needs_a_list(client, body):
 
 def test_lookup_ignores_junk(client):
     res = client.post("/api/lookup", json={"urls": [5, None, "", "x" * 5000]})
-    assert res.json == {"match": None}
+    assert res.json() == {"match": None}
 
 
 def test_history_meta_keeps_only_http_pages():
@@ -543,7 +544,7 @@ def test_download_reports_progress_while_running(client, monkeypatch):
         progress_file.write("RECLIP 50 100 NA 1000 5 NA NA\n")
         progress_file.flush()
         for _ in range(200):
-            seen.update(client.get("/api/jobs").json["jobs"][0])
+            seen.update(client.get("/api/jobs").json()["jobs"][0])
             if seen.get("progress"):
                 break
             time.sleep(0.01)
@@ -559,11 +560,11 @@ def test_download_reports_progress_while_running(client, monkeypatch):
     monkeypatch.setattr(reclip.subprocess, "run", run)
     monkeypatch.setattr(reclip, "PROGRESS_EVERY", 0.01)
     res = client.post("/api/download", json={"url": "https://example.com/v"})
-    job_id = res.json["job_id"]
+    job_id = res.json()["job_id"]
     for _ in range(300):
         if reclip.jobs[job_id]["status"] != "downloading":
             break
         time.sleep(0.02)
     assert seen["progress"]["percent"] == 50.0
     assert reclip.jobs[job_id]["status"] == "done"
-    assert client.get("/api/jobs").json["jobs"][0]["progress"] is None
+    assert client.get("/api/jobs").json()["jobs"][0]["progress"] is None

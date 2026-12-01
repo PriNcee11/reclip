@@ -1,3 +1,11 @@
+"""ReClip: web downloader on top of yt-dlp.
+
+The download logic (yt-dlp, fxtwitter fallback, history, progress) comes first;
+the HTTP API (FastAPI) is the last section. The page is an Astro build
+(frontend/dist) that FastAPI serves as static files.
+"""
+
+import asyncio
 import glob
 import json
 import logging
@@ -10,11 +18,17 @@ import urllib.error
 import urllib.request
 import uuid
 from datetime import datetime
+from typing import Annotated, Any
 from urllib.parse import parse_qsl, quote, urlencode, urlparse
 
-from flask import Flask, jsonify, render_template, request, send_file
+from fastapi import FastAPI, Query
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.sse import EventSourceResponse, ServerSentEvent
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict
+from starlette.exceptions import HTTPException
 
-app = Flask(__name__)
 DOWNLOAD_DIR = os.path.join(os.path.dirname(__file__), "downloads")
 os.makedirs(DOWNLOAD_DIR, exist_ok=True)
 # Persistent state (download history). Keep it out of DOWNLOAD_DIR: that one gets
@@ -583,171 +597,289 @@ def _download(job, job_id, url, out_template, format_choice, format_id):
         job["error"] = str(e)
 
 
-@app.route("/")
-def index():
-    return render_template("index.html")
+# --- HTTP API (FastAPI) --------------------------------------------------------
+#
+# Contract kept from the Flask version, because the browser extension depends on it:
+# same paths, same JSON fields, and errors as {"error": "..."} with status 400/404.
+#
+# Endpoints are plain `def`: FastAPI runs them in a thread pool, which suits code
+# that blocks (yt-dlp subprocesses, urllib, file I/O). Only the SSE stream is
+# `async def`, and it never blocks: it only reads the in-memory job list.
+#
+# Jobs live in this process's memory, so run ONE worker (uvicorn --workers 1).
+
+app = FastAPI(
+    title="ReClip",
+    summary="Video and audio downloader on top of yt-dlp",
+    version="2.0.0",
+)
 
 
-@app.route("/api/info", methods=["POST"])
-def get_info():
-    data = request.json
-    url = data.get("url", "").strip()
+class ErrorOut(BaseModel):
+    error: str
+
+
+ERRORS = {400: {"model": ErrorOut}}
+
+
+@app.exception_handler(HTTPException)
+def http_error(request, exc):
+    """FastAPI answers {"detail": ...}; the extension reads {"error": ...}."""
+    return JSONResponse({"error": str(exc.detail)}, status_code=exc.status_code)
+
+
+@app.exception_handler(RequestValidationError)
+def validation_error(request, exc):
+    """A body or query that does not fit the models: 400 + readable message (not 422)."""
+    problems = []
+    for err in exc.errors():
+        where = ".".join(str(p) for p in err["loc"][1:])
+        problems.append(f"{where}: {err['msg']}" if where else err["msg"])
+    return JSONResponse({"error": "; ".join(problems) or "Invalid request"}, status_code=400)
+
+
+def fail(message, status=400):
+    raise HTTPException(status_code=status, detail=message)
+
+
+# Request bodies are tolerant on purpose: clients (the extension, old pages) may
+# send extra or odd fields. Unknown fields are kept (extra="allow") and the
+# cleaning helpers (clean_headers, history_meta) drop bad values silently instead
+# of rejecting the whole request. Strict types go on the responses.
+class Loose(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+
+class UrlIn(Loose):
+    url: str = ""
+
+
+class InfoIn(UrlIn):
+    headers: Any = None
+
+
+class DownloadIn(UrlIn):
+    format: str = "video"
+    format_id: str | None = None
+    title: str | None = ""
+    headers: Any = None
+    source: Any = None
+    # thumbnail, uploader, duration, page: extra fields, checked by history_meta()
+
+
+class LookupIn(BaseModel):
+    urls: list[Any]
+
+
+class Format(BaseModel):
+    id: str
+    label: str
+    height: int | float
+
+
+class InfoOut(BaseModel):
+    title: str | None = ""
+    thumbnail: str | None = ""
+    duration: int | float | None = None
+    uploader: str | None = ""
+    formats: list[Format] = []
+    downloaded: dict[str, Any] | None = None
+    source: str | None = None
+
+
+class UrlsOut(BaseModel):
+    urls: list[str]
+
+
+class HistoryOut(BaseModel):
+    entries: list[dict[str, Any]]
+    total: int
+
+
+class LookupOut(BaseModel):
+    match: dict[str, Any] | None
+
+
+class JobOut(BaseModel):
+    job_id: str
+
+
+class Progress(BaseModel):
+    percent: float | None = None
+    speed: float | None = None
+    eta: int | None = None
+    bytes: float | None = None
+    part: int = 1
+
+
+class JobView(BaseModel):
+    # Card details (thumbnail, uploader, duration, page) come along as extra fields.
+    model_config = ConfigDict(extra="allow")
+
+    id: str
+    status: str
+    url: str
+    title: str | None = ""
+    format: str = "video"
+    headers: dict[str, str] = {}
+    source: str = "web"
+    created: str | None = None
+    finished: str | None = None
+    filename: str | None = None
+    error: str | None = None
+    progress: Progress | None = None
+
+
+class JobsOut(BaseModel):
+    jobs: list[JobView]
+
+
+class StatusOut(BaseModel):
+    status: str
+    error: str | None = None
+    filename: str | None = None
+    progress: Progress | None = None
+
+
+def required_url(body):
+    url = body.url.strip()
     if not url:
-        return jsonify({"error": "No URL provided"}), 400
+        fail("No URL provided")
+    return url
 
-    headers = clean_headers(data.get("headers"))
+
+@app.post("/api/info", response_model=InfoOut, response_model_exclude_unset=True, responses=ERRORS)
+def get_info(body: InfoIn):
+    """Title, thumbnail and qualities of a link, and whether it was downloaded before."""
+    url = required_url(body)
+    headers = clean_headers(body.headers)
     try:
         result = run_ytdlp(["--no-playlist", *header_args(headers), "-j", url], timeout=60)
-        if result.returncode != 0:
-            error = error_line(result.stderr)
-            log.warning("info failed url=%s: %s", url, error)
-            if fallback_allowed(url):
-                try:
-                    info = fx_info(url)
-                    log.info("info via fxtwitter url=%s", url)
-                    return jsonify({**info, "downloaded": history_lookup(url)})
-                except FxError as e:
-                    error = str(e)
-                except Exception as e:
-                    log.warning("fxtwitter fallback failed url=%s: %s", url, e)
-            return jsonify({"error": error}), 400
-
-        info = parse_ytdlp_json(result.stdout)
-
-        # Build quality options — keep best format per resolution
-        best_by_height = {}
-        for f in info.get("formats", []):
-            height = f.get("height")
-            if height and f.get("vcodec", "none") != "none":
-                tbr = f.get("tbr") or 0
-                if height not in best_by_height or tbr > (best_by_height[height].get("tbr") or 0):
-                    best_by_height[height] = f
-
-        formats = []
-        for height, f in best_by_height.items():
-            formats.append({
-                "id": f["format_id"],
-                "label": f"{height}p",
-                "height": height,
-            })
-        formats.sort(key=lambda x: x["height"], reverse=True)
-
-        return jsonify({
-            "title": info.get("title", ""),
-            "thumbnail": info.get("thumbnail", ""),
-            "duration": info.get("duration"),
-            "uploader": info.get("uploader", ""),
-            "formats": formats,
-            "downloaded": history_lookup(url),
-        })
     except subprocess.TimeoutExpired:
-        return jsonify({"error": "Timed out fetching video info"}), 400
-    except Exception as e:
-        return jsonify({"error": str(e)}), 400
+        fail("Timed out fetching video info")
+    if result.returncode != 0:
+        error = error_line(result.stderr)
+        log.warning("info failed url=%s: %s", url, error)
+        if fallback_allowed(url):
+            try:
+                info = fx_info(url)
+                log.info("info via fxtwitter url=%s", url)
+                return {**info, "downloaded": history_lookup(url)}
+            except FxError as e:
+                error = str(e)
+            except Exception as e:
+                log.warning("fxtwitter fallback failed url=%s: %s", url, e)
+        fail(error)
+
+    try:
+        info = parse_ytdlp_json(result.stdout)
+    except ValueError as e:
+        fail(str(e))
+
+    # Quality options: the best format per resolution
+    best_by_height = {}
+    for f in info.get("formats") or []:
+        height = f.get("height")
+        if height and f.get("vcodec", "none") != "none":
+            tbr = f.get("tbr") or 0
+            if height not in best_by_height or tbr > (best_by_height[height].get("tbr") or 0):
+                best_by_height[height] = f
+    formats = [{"id": f["format_id"], "label": f"{h}p", "height": h} for h, f in best_by_height.items()]
+    formats.sort(key=lambda x: x["height"], reverse=True)
+
+    return {
+        "title": info.get("title", ""),
+        "thumbnail": info.get("thumbnail", ""),
+        "duration": info.get("duration"),
+        "uploader": info.get("uploader", ""),
+        "formats": formats,
+        "downloaded": history_lookup(url),
+    }
 
 
-@app.route("/api/expand", methods=["POST"])
-def expand_url():
+@app.post("/api/expand", response_model=UrlsOut, responses=ERRORS)
+def expand_url(body: UrlIn):
     """Split an X post with several videos into one URL per video (/video/N).
 
     Anything else, or any failure, comes back unchanged as a single URL.
     """
-    data = request.json
-    url = data.get("url", "").strip()
-    if not url:
-        return jsonify({"error": "No URL provided"}), 400
-
+    url = required_url(body)
     ref = parse_tweet_url(url)
     if not FXTWITTER_ENABLED or not ref or ref[2] is not None:
-        return jsonify({"urls": [url]})
+        return {"urls": [url]}
     try:
         tweet = fx_fetch(ref[0], ref[1])
     except Exception as e:
         log.info("expand skipped url=%s: %s", url, e)
-        return jsonify({"urls": [url]})
+        return {"urls": [url]}
 
     positions = [n for n, m in enumerate(fx_media(tweet), 1) if is_video(m)]
     if len(positions) <= 1:
-        return jsonify({"urls": [url]})
+        return {"urls": [url]}
     user = (tweet.get("author") or {}).get("screen_name") or ref[0]
     base = f"https://x.com/{user}/status/{ref[1]}"
-    return jsonify({"urls": [f"{base}/video/{n}" for n in positions]})
+    return {"urls": [f"{base}/video/{n}" for n in positions]}
 
 
-@app.route("/api/playlist", methods=["POST"])
-def get_playlist_info():
-    data = request.json
-    url = data.get("url", "").strip()
-    if not url:
-        return jsonify({"error": "No URL provided"}), 400
-
-    cmd = ["yt-dlp", "--flat-playlist", "-J", url]
+@app.post("/api/playlist", response_model=UrlsOut, responses=ERRORS)
+def get_playlist_info(body: UrlIn):
+    """The video URLs of a playlist."""
+    url = required_url(body)
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
-        if result.returncode != 0:
-            return jsonify({"error": result.stderr.strip().split("\n")[-1]}), 400
-
-        info = json.loads(result.stdout)
-        entries = info.get("entries", [])
-        urls = [entry.get("url") for entry in entries if entry.get("url")]
-        return jsonify({"urls": urls})
+        result = subprocess.run(["yt-dlp", "--flat-playlist", "-J", url], capture_output=True, text=True, timeout=60)
     except subprocess.TimeoutExpired:
-        return jsonify({"error": "Timed out fetching playlist info"}), 400
-    except Exception as e:
-        return jsonify({"error": str(e)}), 400
-
-
-@app.route("/api/history")
-def get_history():
-    """Past downloads, newest first, a page at a time."""
+        fail("Timed out fetching playlist info")
+    if result.returncode != 0:
+        fail(error_line(result.stderr))
     try:
-        limit = max(1, min(int(request.args.get("limit", 50)), 500))
-        offset = max(0, int(request.args.get("offset", 0)))
-    except ValueError:
-        return jsonify({"error": "limit and offset must be numbers"}), 400
+        entries = json.loads(result.stdout).get("entries") or []
+    except ValueError as e:
+        fail(str(e))
+    return {"urls": [e["url"] for e in entries if isinstance(e.get("url"), str)]}
+
+
+@app.get("/api/history", response_model=HistoryOut, responses=ERRORS)
+def get_history(limit: int = 50, offset: int = 0):
+    """Past downloads, newest first, a page at a time."""
+    limit = max(1, min(limit, 500))
+    offset = max(0, offset)
     with history_lock:
         entries = list(load_history().values())
     entries.reverse()
-    return jsonify({"entries": entries[offset:offset + limit], "total": len(entries)})
+    return {"entries": entries[offset:offset + limit], "total": len(entries)}
 
 
-@app.route("/api/lookup", methods=["POST"])
-def lookup():
-    """Has any of these links (a page and its videos) been downloaded, or is it downloading?"""
-    urls = (request.json or {}).get("urls")
-    if not isinstance(urls, list):
-        return jsonify({"error": "urls must be a list"}), 400
-    urls = [u.strip() for u in urls[:50] if isinstance(u, str) and u.strip() and len(u) <= 4000]
-    return jsonify({"match": seen_before(urls)})
+@app.post("/api/lookup", response_model=LookupOut, responses=ERRORS)
+def lookup(body: LookupIn):
+    """Has any of these links (a page and its videos) been downloaded, or is it downloading?
+
+    Cheap (no yt-dlp): the extension asks on every page it opens.
+    """
+    urls = [u.strip() for u in body.urls[:50] if isinstance(u, str) and u.strip() and len(u) <= 4000]
+    return {"match": seen_before(urls)}
 
 
-@app.route("/api/download", methods=["POST"])
-def start_download():
-    data = request.json
-    url = data.get("url", "").strip()
-    format_choice = data.get("format", "video")
-    format_id = data.get("format_id")
-    title = data.get("title", "")
-
-    if not url:
-        return jsonify({"error": "No URL provided"}), 400
-
+@app.post("/api/download", response_model=JobOut, responses=ERRORS)
+def start_download(body: DownloadIn):
+    """Start a download in the background; follow it with /api/status, /api/jobs or the SSE stream."""
+    url = required_url(body)
+    data = body.model_dump()  # includes the extra card fields
     job_id = uuid.uuid4().hex[:10]
     with jobs_lock:
         jobs[job_id] = {
-            "status": "downloading", "url": url, "title": title, "meta": history_meta(data),
-            "format": "audio" if format_choice == "audio" else "video",
-            "headers": clean_headers(data.get("headers")),
-            "source": str(data.get("source") or "web")[:20],
+            "status": "downloading", "url": url, "title": body.title or "", "meta": history_meta(data),
+            "format": "audio" if body.format == "audio" else "video",
+            "headers": clean_headers(body.headers),
+            "source": str(body.source or "web")[:20],
             "created": now_iso(),
         }
         prune_jobs()
 
-    thread = threading.Thread(target=run_download, args=(job_id, url, format_choice, format_id))
+    # A thread, not asyncio: the download is a blocking yt-dlp run of up to an hour.
+    thread = threading.Thread(target=run_download, args=(job_id, url, body.format, body.format_id))
     thread.daemon = True
     thread.start()
-
-    return jsonify({"job_id": job_id})
+    return {"job_id": job_id}
 
 
 def prune_jobs():
@@ -775,41 +907,76 @@ def job_view(job_id, job):
     }
 
 
-@app.route("/api/jobs")
-def list_jobs():
-    """This server's downloads (in progress and recent), newest first."""
-    try:
-        limit = max(1, min(int(request.args.get("limit", 50)), JOBS_MAX))
-    except ValueError:
-        return jsonify({"error": "limit must be a number"}), 400
+def jobs_snapshot(limit=50):
     with jobs_lock:
         items = [job_view(k, j) for k, j in jobs.items()]
     items.reverse()
-    return jsonify({"jobs": items[:limit]})
+    return items[:limit]
 
 
-@app.route("/api/status/<job_id>")
-def check_status(job_id):
+@app.get("/api/jobs", response_model=JobsOut, responses=ERRORS)
+def list_jobs(limit: int = 50):
+    """This server's downloads (in progress and recent), newest first."""
+    return {"jobs": jobs_snapshot(max(1, min(limit, JOBS_MAX)))}
+
+
+# How often the stream looks at the job list, and how long it may stay silent
+# before sending a keep-alive comment (so proxies do not cut the connection).
+EVENTS_EVERY = 0.5
+EVENTS_KEEPALIVE = 15.0
+
+
+@app.get("/api/jobs/events", response_class=EventSourceResponse)
+async def job_events(limit: Annotated[int, Query(ge=1, le=200)] = 50):
+    """Live job list (Server-Sent Events): one `jobs` event every time it changes.
+
+    Replaces polling /api/status and /api/jobs in the page. Those stay for the
+    extension. `async def` + `await asyncio.sleep`: waiting never holds a thread.
+    """
+    last, quiet = None, 0.0
+    while True:
+        snapshot = jobs_snapshot(limit)
+        if snapshot != last:
+            last, quiet = snapshot, 0.0
+            yield ServerSentEvent(event="jobs", data={"jobs": snapshot})
+        elif quiet >= EVENTS_KEEPALIVE:
+            quiet = 0.0
+            yield ServerSentEvent(comment="keep-alive")
+        await asyncio.sleep(EVENTS_EVERY)
+        quiet += EVENTS_EVERY
+
+
+@app.get("/api/status/{job_id}", response_model=StatusOut, responses={404: {"model": ErrorOut}})
+def check_status(job_id: str):
     job = jobs.get(job_id)
     if not job:
-        return jsonify({"error": "Job not found"}), 404
-    return jsonify({
+        fail("Job not found", 404)
+    return {
         "status": job["status"],
         "error": job.get("error"),
         "filename": job.get("filename"),
         "progress": job.get("progress") if job["status"] == "downloading" else None,
-    })
+    }
 
 
-@app.route("/api/file/<job_id>")
-def download_file(job_id):
+@app.get("/api/file/{job_id}", response_class=FileResponse, responses={404: {"model": ErrorOut}})
+def download_file(job_id: str):
     job = jobs.get(job_id)
     if not job or job["status"] != "done":
-        return jsonify({"error": "File not ready"}), 404
-    return send_file(job["file"], as_attachment=True, download_name=job["filename"])
+        fail("File not ready", 404)
+    return FileResponse(job["file"], filename=job["filename"])
+
+
+# The page: the Astro build, served as static files (index.html at /).
+# Mounted last so it never shadows /api. Missing in tests and before `npm run build`.
+FRONTEND_DIR = os.environ.get("RECLIP_FRONTEND_DIR", os.path.join(os.path.dirname(__file__), "frontend", "dist"))
+if os.path.isdir(FRONTEND_DIR):
+    app.mount("/", StaticFiles(directory=FRONTEND_DIR, html=True), name="frontend")
+else:
+    log.warning("no frontend build at %s: only the API is served", FRONTEND_DIR)
 
 
 if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 8899))
-    host = os.environ.get("HOST", "127.0.0.1")
-    app.run(host=host, port=port)
+    import uvicorn
+
+    uvicorn.run(app, host=os.environ.get("HOST", "127.0.0.1"), port=int(os.environ.get("PORT", 8899)))
