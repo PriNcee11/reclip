@@ -32,6 +32,7 @@ export interface Card {
   filename?: string | null;
   headers?: Record<string, string>;
   remote?: boolean; // started elsewhere (extension, another tab): not saved by itself
+  source?: string; // who started it: "web" or "extension"
   compact?: boolean;
   cleared?: boolean;
 }
@@ -69,12 +70,26 @@ export function useReclip() {
     return cards[n - 1]!; // the reactive proxy: changes to it re-render
   }
 
-  const visible = computed(() => {
-    const shown = cards.filter(c => !c.cleared);
-    const top = shown.filter(c => c.section === 'top').sort((a, b) => b.batch - a.batch || a.pos - b.pos);
-    const past = shown.filter(c => c.section === 'history').sort((a, b) => a.pos - b.pos);
-    return [...top, ...past];
-  });
+  // This session's cards (newest batch first) and, below, the server's history
+  const topCards = computed(() =>
+    cards.filter(c => !c.cleared && c.section === 'top').sort((a, b) => b.batch - a.batch || a.pos - b.pos),
+  );
+  const pastCards = computed(() =>
+    cards.filter(c => !c.cleared && c.section === 'history').sort((a, b) => a.pos - b.pos),
+  );
+  const visible = computed(() => [...topCards.value, ...pastCards.value]);
+
+  // Short-lived messages in the corner (toasts): a file saved, a download failed
+  const notices = reactive<{ id: number; kind: 'success' | 'error'; text: string }[]>([]);
+  let noticeSeq = 0;
+  function notify(kind: 'success' | 'error', text: string) {
+    const id = ++noticeSeq;
+    notices.push({ id, kind, text });
+    setTimeout(() => {
+      const i = notices.findIndex(n => n.id === id);
+      if (i >= 0) notices.splice(i, 1);
+    }, 4000);
+  }
 
   const counts = computed(() => {
     const shown = cards.filter(c => !c.cleared);
@@ -275,6 +290,7 @@ export function useReclip() {
         pos: 0,
         status: j.status === 'downloading' ? 'downloading' : j.status === 'done' ? 'done' : 'error',
         remote: true,
+        source: j.source,
         jobId: j.id,
         title: j.title || '',
         thumbnail: j.thumbnail || '',
@@ -293,9 +309,13 @@ export function useReclip() {
     if (card.status !== 'downloading') return;
     if (job.status === 'done') {
       finish(card, 'done', { filename: job.filename, progress: null });
-      if (!card.remote) save(card); // only this tab's own downloads save by themselves
+      if (!card.remote) { // only this tab's own downloads save by themselves
+        save(card);
+        notify('success', `Saved ${card.filename || card.title || 'the file'}`);
+      }
     } else if (job.status === 'error') {
       finish(card, 'error', { error: job.error, progress: null });
+      if (!card.remote) notify('error', `${card.title || 'Download'} failed`);
     } else {
       card.progress = job.progress ?? null;
     }
@@ -352,7 +372,7 @@ export function useReclip() {
   }
 
   return {
-    cards, visible, counts, showBar, loading, canClear, format, fetching, historyLeft, live,
+    cards, topCards, pastCards, counts, showBar, loading, canClear, format, fetching, historyLeft, live, notices,
     go, download, unqueue, downloadAll, save, clearFinished, jumpTo, queuePosition, loadHistory,
     startPage, stopPage,
   };

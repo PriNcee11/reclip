@@ -1,27 +1,20 @@
 ---
-// Static parts (title, supported sites) are plain HTML from the build.
-// <ReClip client:load /> is the Vue island: the only part that ships JavaScript.
+// The title is plain HTML from the build; <ReClip client:load /> is the Vue
+// island, the only part that ships JavaScript.
 import Base from '../layouts/Base.astro';
 import ReClip from '../components/ReClip.vue';
-
-const sites = [
-  ['YouTube', 'TikTok', 'Instagram', 'Twitter/X', 'Reddit', 'Facebook'],
-  ['Vimeo', 'Twitch', 'Dailymotion', 'SoundCloud', 'Loom', 'Streamable'],
-  ['Pinterest', 'Tumblr', 'Threads', 'LinkedIn', '1000+ more'],
-];
 ---
 
 <Base title="ReClip — Free Media Downloader">
-  <header class="mb-12">
-    <h1 class="font-serif text-5xl leading-none font-normal tracking-tight sm:text-[4.2rem]">
-      Re<em class="text-primary">Clip</em>
-    </h1>
-    <p class="text-muted mt-2.5 text-[0.78rem] tracking-wide uppercase">Free media downloader</p>
+  <header class="mb-8 flex items-end justify-between gap-4 sm:mb-10">
+    <div>
+      <h1 class="font-serif text-5xl leading-none font-normal tracking-tight sm:text-[4.2rem]">
+        Re<em class="text-primary">Clip</em>
+      </h1>
+      <p class="text-muted mt-2 text-[0.72rem] tracking-widest uppercase">Video &amp; audio downloader</p>
+    </div>
+    <a href="/docs" class="btn btn-ghost btn-xs text-muted font-normal" title="API documentation">API</a>
   </header>
 
   <ReClip client:load />
-
-  <footer class="text-muted mt-12 text-center text-[0.68rem] leading-[1.8] tracking-wider uppercase">
-    {sites.map(row => <p>{row.join(' · ')}</p>)}
-  </footer>
 </Base>
