@@ -1,58 +1,82 @@
-/* Tokens and page frame. Component styles live in each .vue file (scoped). */
-:root {
-  --bg: #f4f1eb;
-  --fg: #3a3a38;
-  --accent: #e85d2a;
-  --accent-hover: #d04e1f;
-  --muted: #9c9889;
-  --card: #fff;
-  --card-border: #e2ded6;
-  --success: #2d8a4e;
-  --error: #c43d3d;
-  --warn: #a5610a;
-  --radius: 14px;
-  --shimmer: linear-gradient(90deg, #ebe8e2 25%, #f0ede7 50%, #ebe8e2 75%);
+/* Tailwind 4 + daisyUI 5. The look comes from ONE daisyUI theme, "reclip", built
+   from the colors, radii and fonts the page already had. Components use daisyUI
+   classes (btn, card, join, textarea, skeleton, loading...) plus Tailwind utilities. */
+@import "tailwindcss";
+
+@plugin "daisyui" {
+  themes: false; /* only our theme below, none of the built-in ones */
 }
 
-* { margin: 0; padding: 0; box-sizing: border-box; }
+@plugin "daisyui/theme" {
+  name: "reclip";
+  default: true;
+  color-scheme: light;
 
-body {
-  font-family: 'DM Mono', monospace;
-  background: var(--bg);
-  color: var(--fg);
-  min-height: 100vh;
-  overflow-x: hidden;
+  --color-base-100: #fff;        /* cards, inputs */
+  --color-base-200: #f4f1eb;     /* page background */
+  --color-base-300: #e2ded6;     /* borders */
+  --color-base-content: #3a3a38; /* text */
+  --color-primary: #e85d2a;      /* accent: Fetch, focus */
+  --color-primary-content: #fff;
+  --color-secondary: #3a3a38;
+  --color-secondary-content: #f4f1eb;
+  --color-accent: #e85d2a;
+  --color-accent-content: #fff;
+  --color-neutral: #3a3a38;      /* dark buttons */
+  --color-neutral-content: #f4f1eb;
+  --color-info: #9c9889;
+  --color-info-content: #fff;
+  --color-success: #2d8a4e;
+  --color-success-content: #fff;
+  --color-warning: #a5610a;
+  --color-warning-content: #fff;
+  --color-error: #c43d3d;
+  --color-error-content: #fff;
+
+  --radius-box: 14px;
+  --radius-field: 10px;
+  --radius-selector: 7px;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 1.5px;
+  --depth: 0;
+  --noise: 0;
 }
 
-body::after {
-  content: '';
-  position: fixed;
-  inset: 0;
-  opacity: 0.03;
-  pointer-events: none;
-  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)'/%3E%3C/svg%3E");
-  background-size: 128px;
+/* Extra tokens as Tailwind utilities: text-muted, font-mono, font-serif, animate-slide-up */
+@theme {
+  --color-muted: #9c9889;
+  --font-mono: 'DM Mono', monospace;
+  --font-serif: 'Instrument Serif', serif;
+  --animate-slide-up: slide-up 0.4s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.page {
-  max-width: 620px;
-  margin: 0 auto;
-  padding: 60px 24px 80px;
+@keyframes slide-up {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
-/* Spinner used inside cards */
-.spin {
-  display: inline-block;
-  width: 10px;
-  height: 10px;
-  border: 2px solid currentColor;
-  border-right-color: transparent;
-  border-radius: 50%;
-  animation: spin 0.6s linear infinite;
-  vertical-align: middle;
-}
-@keyframes spin { to { transform: rotate(360deg); } }
+@layer base {
+  body {
+    @apply bg-base-200 font-mono text-base-content min-h-screen overflow-x-hidden;
+  }
 
-@media (max-width: 500px) {
-  .page { padding: 40px 16px 60px; }
+  /* Paper grain, as before */
+  body::after {
+    content: '';
+    position: fixed;
+    inset: 0;
+    opacity: 0.03;
+    pointer-events: none;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)'/%3E%3C/svg%3E");
+    background-size: 128px;
+  }
+}
+
+/* Blink when a pasted link already has a card, or a counter is clicked
+   (added and removed from code, so it can't be a Tailwind class in a template) */
+.flash { animation: flash 1.4s ease-out; }
+@keyframes flash {
+  0%, 100% { box-shadow: 0 0 0 0 transparent; }
+  25% { box-shadow: 0 0 0 3px var(--color-primary); }
 }

@@ -12,48 +12,16 @@ const sites = [
 ---
 
 <Base title="ReClip — Free Media Downloader">
-  <header class="brand">
-    <h1>Re<em>Clip</em></h1>
-    <p>Free media downloader</p>
+  <header class="mb-12">
+    <h1 class="font-serif text-5xl leading-none font-normal tracking-tight sm:text-[4.2rem]">
+      Re<em class="text-primary">Clip</em>
+    </h1>
+    <p class="text-muted mt-2.5 text-[0.78rem] tracking-wide uppercase">Free media downloader</p>
   </header>
 
   <ReClip client:load />
 
-  <footer class="footer">
-    {sites.map(row => <div>{row.join(' · ')}</div>)}
+  <footer class="text-muted mt-12 text-center text-[0.68rem] leading-[1.8] tracking-wider uppercase">
+    {sites.map(row => <p>{row.join(' · ')}</p>)}
   </footer>
 </Base>
-
-<style>
-  .brand { margin-bottom: 48px; }
-  .brand h1 {
-    font-family: 'Instrument Serif', serif;
-    font-size: 4.2rem;
-    font-weight: 400;
-    letter-spacing: -0.03em;
-    line-height: 1;
-    color: var(--fg);
-  }
-  .brand h1 em { font-style: italic; color: var(--accent); }
-  .brand p {
-    margin-top: 10px;
-    font-size: 0.78rem;
-    color: var(--muted);
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-  }
-
-  .footer {
-    margin-top: 48px;
-    text-align: center;
-    font-size: 0.68rem;
-    color: var(--muted);
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
-    line-height: 1.8;
-  }
-
-  @media (max-width: 500px) {
-    .brand h1 { font-size: 3rem; }
-  }
-</style>

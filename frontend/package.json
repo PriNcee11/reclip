@@ -16,8 +16,11 @@
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.12",
+    "@tailwindcss/vite": "^4.3.5",
     "@types/node": "^24.19.4",
+    "daisyui": "^5.8.3",
     "openapi-typescript": "^7.13.0",
+    "tailwindcss": "^4.3.5",
     "typescript": "~5.9.3",
     "vue-tsc": "^3.3.14"
   }

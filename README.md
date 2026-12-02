@@ -177,7 +177,9 @@ YouTube, TikTok, Instagram, Twitter/X, Reddit, Facebook, Vimeo, Twitch, Dailymot
 - **Live progress:** Server-Sent Events at `/api/jobs/events` (FastAPI's own SSE);
   `/api/status` and `/api/jobs` stay for the browser extension.
 - **Frontend:** [Astro](https://astro.build/) (static page) with the app as a Vue 3 +
-  TypeScript island (`frontend/src/components/ReClip.vue`). API types are generated
+  TypeScript island (`frontend/src/components/ReClip.vue`). Styled with Tailwind CSS 4 +
+  [daisyUI](https://daisyui.com/) 5: one custom theme, `reclip`, with the app's own
+  colors, radii and fonts (`frontend/src/styles/global.css`). API types are generated
   from the OpenAPI schema: after changing a model, regenerate them (CI checks it):
 
   ```bash

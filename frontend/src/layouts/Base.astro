@@ -9,7 +9,7 @@ const { title } = Astro.props;
 ---
 
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="reclip">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -22,7 +22,7 @@ const { title } = Astro.props;
     />
   </head>
   <body>
-    <div class="page">
+    <div class="mx-auto max-w-[620px] px-4 pt-10 pb-15 sm:px-6 sm:pt-15 sm:pb-20">
       <slot />
     </div>
   </body>
